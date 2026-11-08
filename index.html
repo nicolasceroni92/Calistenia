@@ -236,7 +236,7 @@ const DAYS = [{"id": "lun", "label": "Lunedì", "title": "Trazione prioritaria",
 </script>
 <script>
 // Incrementare APP_VERSION a ogni pubblicazione: l'app aperta confronta la sua versione con quella online.
-const APP_VERSION = "2.15";
+const APP_VERSION = "2.16";
 
 // ============ Storage helpers ============
 const LS_CYCLE = "ct_cycle_start";
@@ -478,7 +478,7 @@ function simpleTimerHtml(tid, secs, opts) {
   const sub = opts.sets
     ? (restOnly ? `Serie fatte 0/${opts.sets}` : `Serie 1/${opts.sets} · recupero ${fmtClock(opts.rest)}`)
     : "";
-  return `<div class="timerbox" data-timer="${tid}" data-secs="${secs}" data-prep="10" data-sets="${opts.sets || 1}" data-rest="${opts.rest || 0}" data-key="${opts.key || ""}" data-day="${opts.day || ""}" data-fill="${opts.fill != null ? opts.fill : ""}" data-over="${opts.over ? 1 : ""}" data-mode="${restOnly ? "rest" : "work"}">
+  return `<div class="timerbox" data-timer="${tid}" data-secs="${secs}" data-prep="10" data-sets="${opts.sets || 1}" data-rest="${opts.rest || 0}" data-key="${opts.key || ""}" data-day="${opts.day || ""}" data-fill="${opts.fill != null ? opts.fill : ""}" data-mode="${restOnly ? "rest" : "work"}">
     <div class="display">${fmtClock(restOnly ? opts.rest : secs)}</div>
     <div class="phase">${restOnly ? "Recupero" : "Pronto: 10s"}</div>
     <div class="sub">${sub}</div>
@@ -585,7 +585,7 @@ function renderDay(dayId) {
       </div>
       ${ex.note ? `<div class="note">${escapeHtml(ex.note)}</div>` : ""}
       ${ex.seconds != null
-        ? simpleTimerHtml(day.id + "_e_" + i, deload ? reduceSeconds(ex.seconds) : ex.seconds, { sets: totalSets, rest: restSecs(ex), key, day: day.id, over: !deload })
+        ? simpleTimerHtml(day.id + "_e_" + i, deload ? reduceSeconds(ex.seconds) : ex.seconds, { sets: totalSets, rest: restSecs(ex), key, day: day.id })
         : simpleTimerHtml(day.id + "_e_" + i, 0, { restOnly: true, sets: totalSets, rest: restSecs(ex), key, day: day.id, fill: ex.reps })}
       <div class="logrow">${setsInputs}<span class="logtarget">${ex.seconds != null ? "Secondi" : "Ripetizioni"} per serie · target ${setTargetLabel}${isPistol ? " per gamba" : ""}</span>${lastValuesLabel(day.id, key, isPistol, deload)}</div>
     </div>`;
@@ -777,7 +777,6 @@ function timerInit(box) {
   }
   return {
     secs: parseInt(box.dataset.secs, 10) || 0,
-    over: box.dataset.over === "1", extra: 0,
     sets,
     rest, prep, restOnly,
     key,
@@ -836,11 +835,10 @@ function timerRenderIdle(box, t) {
 function timerRender(box, t) {
   box.classList.toggle("prep", t.phase === "prep");
   box.classList.toggle("resting", t.phase === "rest");
-  box.classList.toggle("running", (t.phase === "work" || t.phase === "over") && !!t.running);
-  box.querySelector(".display").textContent = t.phase === "over" ? fmtClock(t.secs + t.extra) : fmtClock(t.left);
+  box.classList.toggle("running", t.phase === "work" && !!t.running);
+  box.querySelector(".display").textContent = fmtClock(t.left);
   box.querySelector(".phase").textContent = t.phase === "wait"
     ? `Pronto per la serie ${t.set + 2}`
-    : t.phase === "over" ? `Target fatto · +${t.extra}s`
     : { prep: "Preparati", work: "Lavoro", rest: "Recupero", done: "Fine" }[t.phase];
   const sub = box.querySelector(".sub");
   if (sub && !t.restOnly && t.key) {
@@ -850,8 +848,7 @@ function timerRender(box, t) {
   }
   repSubUpdate(box);
   let label;
-  if (t.running && t.phase === "over") label = "⏹ Stop · registra";
-  else if (t.running && !t.restOnly && t.phase === "rest") label = `⏭ Serie ${t.set + 2}`;
+  if (t.running && !t.restOnly && t.phase === "rest") label = `⏭ Serie ${t.set + 2}`;
   else if (t.running) label = "⏸ Pausa";
   else label = timerBtnLabel(t);
   box.querySelector('[data-act="timer-start"]').textContent = label;
@@ -866,7 +863,7 @@ function timerFinish(box, t, msg) {
   speak(msg);
 }
 
-// Fine della serie a tempo: registra i secondi tenuti e passa al recupero.
+// Fine della serie a tempo: registra il target e passa al recupero.
 function timerEndWork(box, t, value) {
   recordSet(t, t.set, value);
   if (t.set + 1 >= t.sets) {
@@ -881,19 +878,6 @@ function timerEndWork(box, t, value) {
 
 function timerTick(tid, box, t) {
   if (!box.isConnected) { clearInterval(t.interval); delete timers[tid]; return; }
-  // Oltre il target: conta finché non premi Stop (tetto a 3 volte il target, nel caso ti dimentichi).
-  if (t.phase === "over") {
-    t.extra += 1;
-    if (t.secs + t.extra >= t.secs * 3) {
-      speak("Tempo extra non registrato");
-      timerEndWork(box, t, t.secs);
-    } else {
-      tick();
-      if ((t.secs + t.extra) % 5 === 0) speak(t.secs + t.extra);
-    }
-    timerRender(box, t);
-    return;
-  }
   t.left -= 1;
 
   if (t.left > 0) {
@@ -908,11 +892,8 @@ function timerTick(tid, box, t) {
   if (t.phase === "prep") {
     t.phase = "work"; t.left = t.secs;
     beep(1400, 250, 0.2); speak("Via");
-  } else if (t.phase === "work" && t.over) {
-    t.phase = "over"; t.extra = 0;          // target raggiunto: il tempo continua finché non premi Stop
-    beep(1400, 400, 0.2); speak("Target");
   } else if (t.phase === "work") {
-    timerEndWork(box, t, t.secs);           // in scarico ci si ferma al target
+    timerEndWork(box, t, t.secs);           // valore previsto registrato di default
   } else if (t.phase === "rest") {
     if (t.restOnly) timerFinish(box, t, "Fine recupero");
     else timerWait(box, t, "Recupero finito");   // niente ripartenza automatica
@@ -950,14 +931,6 @@ function timerToggle(tid) {
 
   // Timer a secondi: il recupero è solo un riferimento, la serie successiva parte solo dal pulsante.
   if (!t.restOnly && (t.phase === "rest" || t.phase === "wait")) { timerStartNextSet(tid, box, t); return; }
-
-  if (t.running && t.phase === "over") {
-    const held = t.secs + t.extra;
-    speak(held);
-    timerEndWork(box, t, held);
-    timerRender(box, t);
-    return;
-  }
 
   if (t.running) {
     clearInterval(t.interval);
