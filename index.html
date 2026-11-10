@@ -236,7 +236,7 @@ const DAYS = [{"id": "lun", "label": "Lunedì", "title": "Trazione prioritaria",
 </script>
 <script>
 // Incrementare APP_VERSION a ogni pubblicazione: l'app aperta confronta la sua versione con quella online.
-const APP_VERSION = "2.16";
+const APP_VERSION = "2.17";
 
 // ============ Storage helpers ============
 const LS_CYCLE = "ct_cycle_start";
@@ -1401,6 +1401,15 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
   if (lsGet(FLAG)) return;
   if (getCycleStartDate() === "2026-09-29") setCycleStartDate("2026-10-05");
   try { localStorage.removeItem("ct_deload_override"); } catch (e) {}
+  lsSet(FLAG, "1");
+})();
+
+// Correzione una tantum (v2.17): settimana 9-15 novembre saltata per malattia. Il ciclo slitta di una settimana:
+// il ciclo nuovo riparte lunedì 16 novembre (settimana 1) e lo scarico va al 14 dicembre.
+(function shiftCycleForIllness() {
+  const FLAG = "ct_fix_cycle_20261116";
+  if (lsGet(FLAG)) return;
+  if (getCycleStartDate() === "2026-10-05") setCycleStartDate("2026-10-12");
   lsSet(FLAG, "1");
 })();
 
