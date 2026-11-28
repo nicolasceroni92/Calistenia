@@ -153,6 +153,10 @@ input, select { font-family: inherit; }
 .logrow .setinput:focus { border-color: var(--accent); }
 .logrow .setinput:not(:placeholder-shown) { background: var(--accent-soft); border-color: rgba(198,244,50,0.4); color: var(--accent); }
 .logrow .setlabel { font-size:11px; font-weight:700; color:var(--faint); display:block; text-align:center; margin-bottom:4px; }
+.exnote { display:block; width:100%; margin-top:10px; min-height:40px; resize:vertical; background:var(--inset); border:1px solid var(--border); color:var(--text); border-radius:12px; padding:9px 12px; font:inherit; font-size:14px; line-height:1.4; outline:none; }
+.exnote:focus { border-color: var(--accent); }
+.exnote::placeholder { color:var(--faint); }
+.hexnote { font-size:13px; color:var(--muted); margin-top:3px; font-style:italic; }
 .logtarget { width:100%; font-size:12px; color:var(--faint); margin-top:2px; }
 .setwrap { display:flex; flex-direction:column; align-items:center; flex:1 1 0; min-width:44px; max-width:64px; }
 .setwrap .setinput { width:100%; }
@@ -236,7 +240,7 @@ const DAYS = [{"id": "lun", "label": "Lunedì", "title": "Trazione prioritaria",
 </script>
 <script>
 // Incrementare APP_VERSION a ogni pubblicazione: l'app aperta confronta la sua versione con quella online.
-const APP_VERSION = "2.17";
+const APP_VERSION = "2.18";
 
 // ============ Storage helpers ============
 const LS_CYCLE = "ct_cycle_start";
@@ -588,6 +592,7 @@ function renderDay(dayId) {
         ? simpleTimerHtml(day.id + "_e_" + i, deload ? reduceSeconds(ex.seconds) : ex.seconds, { sets: totalSets, rest: restSecs(ex), key, day: day.id })
         : simpleTimerHtml(day.id + "_e_" + i, 0, { restOnly: true, sets: totalSets, rest: restSecs(ex), key, day: day.id, fill: ex.reps })}
       <div class="logrow">${setsInputs}<span class="logtarget">${ex.seconds != null ? "Secondi" : "Ripetizioni"} per serie · target ${setTargetLabel}${isPistol ? " per gamba" : ""}</span>${lastValuesLabel(day.id, key, isPistol, deload)}</div>
+      <textarea class="exnote" data-note="${key}" rows="1" placeholder="Note (facoltative): come è andata, fastidi, variante…"></textarea>
     </div>`;
   });
 
@@ -652,6 +657,7 @@ function renderHistory() {
           <div class="hist-ex">
             <div class="hexname">${escapeHtml(en.name)}</div>
             <div class="hexvals">Target: ${en.target} · Fatto: ${en.name === "Pistol squat" ? formatPistolHistory(en.values) : (en.values.filter(v => v !== null && v !== "").join(", ") || "—")}</div>
+            ${en.note ? `<div class="hexnote">${escapeHtml(en.note)}</div>` : ""}
           </div>`).join("")}
       </div>
     </div>`;
@@ -1013,9 +1019,13 @@ el.addEventListener("change", e => {
   if (e.target.matches('[data-act="chart-select"]')) {
     state.chartExKey = e.target.value;
     render();
-  } else if (e.target.matches("input[data-log]")) {
+  } else if (e.target.matches("input[data-log], textarea[data-note]")) {
     autosaveIfToday();
   }
+});
+// Una nota scritta e lasciata senza uscire dal campo va salvata anche se l'app viene chiusa.
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden" && document.activeElement && document.activeElement.matches("textarea[data-note]")) autosaveIfToday();
 });
 
 function saveCurrentDay(dayId, silent) {
@@ -1027,10 +1037,11 @@ function saveCurrentDay(dayId, silent) {
     const target = ex.seconds != null
       ? (deload ? reduceSeconds(ex.seconds) : ex.seconds) + '"'
       : (deload ? reduceSets(ex.sets) : ex.sets) + "×" + ex.reps;
-    return { key, name: ex.name, target, values };
+    const noteEl = el.querySelector(`textarea[data-note="${key}"]`);
+    return { key, name: ex.name, target, values, note: noteEl ? noteEl.value.trim() : "" };
   });
   const note = document.getElementById("save-note");
-  const hasAny = entries.some(en => en.values.some(v => v !== "" && v !== null));
+  const hasAny = entries.some(en => en.note || en.values.some(v => v !== "" && v !== null));
   if (!hasAny) {
     if (note && !silent) note.textContent = "Inserisci almeno un valore prima di salvare.";
     return;
@@ -1056,6 +1067,8 @@ function prefillDay() {
       logInputs(en.key).forEach((inp, idx) => {
         if (en.values[idx] !== undefined && en.values[idx] !== "") inp.value = en.values[idx];
       });
+      const noteEl = el.querySelector(`textarea[data-note="${en.key}"]`);
+      if (noteEl && en.note) noteEl.value = en.note;
     });
   }
   el.querySelectorAll('.timerbox[data-mode="rest"]').forEach(repSubUpdate);
@@ -1116,7 +1129,7 @@ function sessionToPayload(sess) {
           ? { set: Math.floor(i / 2) + 1, leg: i % 2 === 0 ? "sx" : "dx", value: n }
           : { set: i + 1, leg: null, value: n });
       });
-      return { key: en.key, name: en.name, target: en.target, unit: ex && ex.seconds != null ? "sec" : "rip", sets };
+      return { key: en.key, name: en.name, target: en.target, unit: ex && ex.seconds != null ? "sec" : "rip", note: en.note || "", sets };
     })
   };
 }
@@ -1137,7 +1150,8 @@ function remoteToSession(row) {
         values[idx] = String(Number(l.value));
       });
       for (let i = 0; i < values.length; i++) if (values[i] === undefined) values[i] = "";
-      return { key, name: ex.name, target: logs[0] ? logs[0].target : "", values };
+      const n = (row.exercise_notes || []).find(x => x.exercise_key === key);
+      return { key, name: ex.name, target: logs[0] ? logs[0].target : "", values, note: n ? n.note : "" };
     })
   };
 }
@@ -1210,7 +1224,7 @@ async function cloudFullSync() {
   cloud.busy = true; cloud.error = null; refreshCloudCard();
   try {
     const { data, error } = await cloud.client.from("sessions")
-      .select("date, day_id, deload, set_logs(exercise_key, set_number, leg, value, target)");
+      .select("date, day_id, deload, set_logs(exercise_key, set_number, leg, value, target), exercise_notes(exercise_key, note)");
     if (error) throw error;
     const local = getSessions();
     const remoteKeys = new Set();

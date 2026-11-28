@@ -28,11 +28,23 @@ create table if not exists public.set_logs (
   target        text                          -- es. "5×1" o "12\""
 );
 
+-- Note libere dell'utente su un esercizio in una sessione (una per esercizio), lette dall'analisi.
+create table if not exists public.exercise_notes (
+  id            bigint generated always as identity primary key,
+  session_id    bigint not null references public.sessions(id) on delete cascade,
+  user_id       uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  exercise_key  text not null,
+  exercise_name text not null,
+  note          text not null,
+  unique (session_id, exercise_key)
+);
+
 create index if not exists set_logs_exercise_idx on public.set_logs (user_id, exercise_key);
 create index if not exists sessions_date_idx on public.sessions (user_id, date);
 
 alter table public.sessions enable row level security;
 alter table public.set_logs enable row level security;
+alter table public.exercise_notes enable row level security;
 
 drop policy if exists "own sessions" on public.sessions;
 create policy "own sessions" on public.sessions for all
@@ -40,10 +52,13 @@ create policy "own sessions" on public.sessions for all
 drop policy if exists "own set_logs" on public.set_logs;
 create policy "own set_logs" on public.set_logs for all
   using (user_id = auth.uid()) with check (user_id = auth.uid());
+drop policy if exists "own exercise_notes" on public.exercise_notes;
+create policy "own exercise_notes" on public.exercise_notes for all
+  using (user_id = auth.uid()) with check (user_id = auth.uid());
 
 -- Salva (o sostituisce) una sessione completa in una sola transazione.
 -- payload: { date, dayId, deload, weekNumber, weekInCycle,
---            entries: [{ key, name, target, unit, sets: [{ set, leg, value }] }] }
+--            entries: [{ key, name, target, unit, note, sets: [{ set, leg, value }] }] }
 create or replace function public.save_session(payload jsonb)
 returns bigint
 language plpgsql
@@ -66,8 +81,13 @@ begin
   returning id into sid;
 
   delete from public.set_logs where session_id = sid;
+  delete from public.exercise_notes where session_id = sid;
 
   for en in select * from jsonb_array_elements(coalesce(payload->'entries', '[]'::jsonb)) loop
+    if coalesce(btrim(en->>'note'), '') <> '' then
+      insert into public.exercise_notes (session_id, exercise_key, exercise_name, note)
+      values (sid, en->>'key', en->>'name', btrim(en->>'note'));
+    end if;
     for st in select * from jsonb_array_elements(coalesce(en->'sets', '[]'::jsonb)) loop
       insert into public.set_logs (session_id, exercise_key, exercise_name, set_number, leg, value, unit, target)
       values (sid, en->>'key', en->>'name', (st->>'set')::int, st->>'leg', (st->>'value')::numeric, en->>'unit', en->>'target');
@@ -97,6 +117,14 @@ select s.date, s.day_id, s.deload, s.week_number, s.week_in_cycle,
        l.exercise_key, l.exercise_name, l.set_number, l.leg, l.value, l.unit, l.target
 from public.set_logs l
 join public.sessions s on s.id = l.session_id;
+
+-- Vista per le analisi: le note dell'utente con data e contesto della sessione.
+drop view if exists public.v_notes;
+create view public.v_notes with (security_invoker = true) as
+select s.date, s.day_id, s.deload, s.week_number, s.week_in_cycle,
+       n.exercise_key, n.exercise_name, n.note
+from public.exercise_notes n
+join public.sessions s on s.id = n.session_id;
 
 drop table if exists public.exercise_feedback;
 
