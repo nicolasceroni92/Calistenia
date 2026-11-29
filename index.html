@@ -156,7 +156,6 @@ input, select { font-family: inherit; }
 .exnote { display:block; width:100%; margin-top:10px; min-height:40px; resize:vertical; background:var(--inset); border:1px solid var(--border); color:var(--text); border-radius:12px; padding:9px 12px; font:inherit; font-size:14px; line-height:1.4; outline:none; }
 .exnote:focus { border-color: var(--accent); }
 .exnote::placeholder { color:var(--faint); }
-.hexnote { font-size:13px; color:var(--muted); margin-top:3px; font-style:italic; }
 .logtarget { width:100%; font-size:12px; color:var(--faint); margin-top:2px; }
 .setwrap { display:flex; flex-direction:column; align-items:center; flex:1 1 0; min-width:44px; max-width:64px; }
 .setwrap .setinput { width:100%; }
@@ -240,7 +239,7 @@ const DAYS = [{"id": "lun", "label": "Lunedì", "title": "Trazione prioritaria",
 </script>
 <script>
 // Incrementare APP_VERSION a ogni pubblicazione: l'app aperta confronta la sua versione con quella online.
-const APP_VERSION = "2.18";
+const APP_VERSION = "2.19";
 
 // ============ Storage helpers ============
 const LS_CYCLE = "ct_cycle_start";
@@ -657,12 +656,27 @@ function renderHistory() {
           <div class="hist-ex">
             <div class="hexname">${escapeHtml(en.name)}</div>
             <div class="hexvals">Target: ${en.target} · Fatto: ${en.name === "Pistol squat" ? formatPistolHistory(en.values) : (en.values.filter(v => v !== null && v !== "").join(", ") || "—")}</div>
-            ${en.note ? `<div class="hexnote">${escapeHtml(en.note)}</div>` : ""}
+            <textarea class="exnote" data-hist-note="${s.date}::${s.dayId}::${en.key}" rows="1" placeholder="Aggiungi una nota…">${escapeHtml(en.note || "")}</textarea>
           </div>`).join("")}
       </div>
     </div>`;
   });
   return html;
+}
+
+// Nota aggiunta o corretta dallo storico su una sessione passata: aggiorna la sessione e la rimanda al cloud.
+function saveHistoryNote(ta) {
+  const [date, dayId, ...rest] = ta.dataset.histNote.split("::");
+  const key = rest.join("::");
+  const list = getSessions();
+  const sess = list.find(x => x.date === date && x.dayId === dayId);
+  const en = sess && (sess.entries || []).find(x => x.key === key);
+  if (!en) return;
+  const note = ta.value.trim();
+  if ((en.note || "") === note) return;
+  en.note = note;
+  saveSessions(list);
+  enqueueSync("save", date, dayId);
 }
 
 function formatPistolHistory(values) {
@@ -1021,11 +1035,16 @@ el.addEventListener("change", e => {
     render();
   } else if (e.target.matches("input[data-log], textarea[data-note]")) {
     autosaveIfToday();
+  } else if (e.target.matches("textarea[data-hist-note]")) {
+    saveHistoryNote(e.target);
   }
 });
 // Una nota scritta e lasciata senza uscire dal campo va salvata anche se l'app viene chiusa.
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "hidden" && document.activeElement && document.activeElement.matches("textarea[data-note]")) autosaveIfToday();
+  const a = document.activeElement;
+  if (document.visibilityState !== "hidden" || !a) return;
+  if (a.matches("textarea[data-note]")) autosaveIfToday();
+  else if (a.matches("textarea[data-hist-note]")) saveHistoryNote(a);
 });
 
 function saveCurrentDay(dayId, silent) {
